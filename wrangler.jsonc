@@ -1,40 +1,46 @@
 {
-  "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "haoran-website",
-  "main": "src/worker/index.ts",
-  "compatibility_date": "2026-11-01",
-  "assets": {
-    "directory": "public",
-    "binding": "ASSETS",
-    "not_found_handling": "none",
-    "run_worker_first": false
-  },
-  "observability": {
-    "enabled": true
-  },
-  // 每次 wrangler deploy 都会生成新的 version id。
-  // 它参与 ETag 计算，保证「只改代码、没改内容」时浏览器缓存也会失效。
-  "version_metadata": {
-    "binding": "CF_VERSION_METADATA"
-  },
-  "d1_databases": [
-    {
-      "binding": "DB",
-      "database_name": "haoran-site",
-      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID",
-      "migrations_dir": "migrations"
-    }
-  ],
-  "vars": {
-    "SITE_ORIGIN": "https://caohaoran.dpdns.org",
-    "COMMENTS_ALLOWED_PATHS": "/,/comments/,/projects/,/about/",
-    "TURNSTILE_SITE_KEY": ""
-  },
-  // 自定义域名：先部署到 *.workers.dev 验证，再取消下面注释并改好域名
-  // "routes": [{ "pattern": "caohaoran.dpdns.org", "custom_domain": true }]
-  //
-  // 需要设置的 secret：
-  //   wrangler secret put TURNSTILE_SECRET_KEY
-  //   wrangler secret put ADMIN_TOKEN
-  // 本地开发写在 .dev.vars 里（已被 .gitignore 忽略）
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "haoran-website",
+	"main": "src/worker/index.ts",
+	"compatibility_date": "2026-11-01",
+	"assets": {
+		"directory": "public",
+		"binding": "ASSETS",
+		"not_found_handling": "none",
+		"run_worker_first": false
+	},
+	"observability": {
+		"enabled": true
+	},
+	// 每次 wrangler deploy 都会生成新的 version id。
+	// 它参与 ETag 计算，保证「只改代码、没改内容」时浏览器缓存也会失效。
+	"version_metadata": {
+		"binding": "CF_VERSION_METADATA"
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "haoran-site",
+			"database_id": "569aee3b-bc45-47a7-aa53-214253db24f8",
+			"migrations_dir": "migrations"
+		},
+		{
+			"binding": "haoran_site",
+			"database_name": "haoran-site",
+			"database_id": "569aee3b-bc45-47a7-aa53-214253db24f8",
+			"remote": true
+		}
+	],
+	"vars": {
+		"SITE_ORIGIN": "https://caohaoran.dpdns.org",
+		"COMMENTS_ALLOWED_PATHS": "/,/comments/,/projects/,/about/",
+		"TURNSTILE_SITE_KEY": ""
+	},
+	// 自定义域名：先部署到 *.workers.dev 验证，再取消下面注释并改好域名
+	// "routes": [{ "pattern": "caohaoran.dpdns.org", "custom_domain": true }]
+	//
+	// 需要设置的 secret：
+	//   wrangler secret put TURNSTILE_SECRET_KEY
+	//   wrangler secret put ADMIN_TOKEN
+	// 本地开发写在 .dev.vars 里（已被 .gitignore 忽略）
 }
