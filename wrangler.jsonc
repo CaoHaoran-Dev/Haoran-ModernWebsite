@@ -32,10 +32,10 @@
 		}
 	],
 	"vars": {
-		"SITE_ORIGIN": "https://caohaoran.dpdns.org",
-		"COMMENTS_ALLOWED_PATHS": "/,/comments/,/projects/,/about/",
-		"TURNSTILE_SITE_KEY": ""
-	},
+    "COMMENTS_ALLOWED_PATHS": "/,/comments/,/projects/,/about/",
+    "SITE_ORIGIN": "https://caohaoran.dpdns.org",
+    "TURNSTILE_SITE_KEY": "0x4AAAAAAGtU7gh5JUfBRJMG"
+  },
 	// 自定义域名：先部署到 *.workers.dev 验证，再取消下面注释并改好域名
 	// "routes": [{ "pattern": "caohaoran.dpdns.org", "custom_domain": true }]
 	//
