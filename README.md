@@ -160,6 +160,56 @@ npm run deploy                              # 先拿 *.workers.dev 验证
 | `ADMIN_TOKEN` | secret | break-glass 删帖 token；也可以给账号 `role='admin'` |
 | `IP_SALT` | secret | IP 哈希盐，保证 `rate_limits` 里的桶名不可逆 |
 
+### 通过 Git 自动部署（Workers Builds）
+
+Cloudflare 控制台的「Connect to Git」就是 Workers Builds：push 到 GitHub 后由 Cloudflare 跑构建并发布，本地不需要装 wrangler。
+
+**首次仍需手动做三件事**（Git 构建没法替你创建数据库）：
+
+```bash
+npx wrangler d1 create haoran-site     # 把返回的 database_id 填进 wrangler.jsonc
+npm run db:migrate:remote              # 建表 + 灌入内容
+npx wrangler secret put IP_SALT        # 也可以在 Dashboard 的 Variables and Secrets 里设
+npx wrangler secret put ADMIN_TOKEN
+npx wrangler secret put TURNSTILE_SECRET_KEY
+
+git add wrangler.jsonc && git commit -m "chore: 绑定线上 D1" && git push
+```
+
+然后在 Dashboard：
+
+1. **Workers & Pages → Create → Workers → Connect to Git**，授权 GitHub，选仓库和分支 `main`
+2. 构建配置：
+   - **Build command**：`npm ci`
+   - **Deploy command**：`npm run deploy:ci`（先跑迁移再部署）
+   - **Root directory**：留空（仓库根目录）
+   - 环境变量 `NODE_VERSION=22`（可选，防止构建机 Node 太旧）
+3. **Settings → Variables and Secrets** 补齐 secret：`TURNSTILE_SECRET_KEY`、`ADMIN_TOKEN`、`IP_SALT`
+   （`SITE_ORIGIN`、`TURNSTILE_SITE_KEY` 已经在 `wrangler.jsonc` 里，以代码为准，不用在面板重复）
+4. **Save and Deploy**
+
+之后的日常工作：
+
+| 动作 | 结果 |
+| --- | --- |
+| push 到 `main` | 自动构建并发布 |
+| push 到其他分支 / 开 PR | 可选开启预览 URL（注意别让预览分支发布到生产） |
+| 改页面代码 | 部署后 ETag 含新 `version_metadata`，用户立刻看到新版 |
+| **改内容（seed）** | ❗**不会自动生效**：内容在 D1 里，仍要 `npm run db:seed:remote` |
+| 回滚 | Deployments → 选上一个版本 → Rollback |
+
+几个坑：
+
+- `database_id` 还是占位符时构建会失败——这是最常见的首次失败原因
+- `deploy:ci` 里的 `d1 migrations apply --remote` 只执行**新增**的迁移，已应用过的 `0002` 不会重跑，所以内容改动必须单独 seed
+- 如果构建日志报 D1 权限错误，把 Deploy command 换成 `npm run deploy`，迁移在本地手动跑
+- 想让「push 即同步内容」：把 Deploy command 改成
+  `npm run seed:build && npx wrangler d1 execute DB --remote --file=migrations/0002_seed_content.sql && npm run deploy`
+  ——代价是每次 push 都会重建内容表（`0002` 是 DELETE + INSERT）
+- 构建日志：Workers 页面 → 该 Worker → Deployments
+
+如果更想在 GitHub 侧控制流水线，用 `cloudflare/wrangler-action` 效果一样，只是 secrets 换成 GitHub 的 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID`。
+
 ## 改内容
 
 1. 改 `seed/` 下对应模块（项目就改 `seed/projects/<slug>.mjs`）

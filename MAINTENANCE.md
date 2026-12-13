@@ -41,6 +41,16 @@ npx wrangler d1 execute DB --remote --command "UPDATE users SET status='disabled
 
 ## 三、发布流程
 
+**接的是 Git 自动部署（Workers Builds）时**：
+
+| 改了什么 | 要做的事 |
+| --- | --- |
+| 代码 / 视图 / 样式 / 图片 | `npm run check` → `git push`（Cloudflare 自动构建部署） |
+| 内容（文案 / 项目 / 导航） | `git push` **之后**再跑 `npm run db:seed:remote`（D1 数据不会随部署更新） |
+| 表结构（新 migration） | `git push` 即可，`deploy:ci` 会先 `d1 migrations apply --remote` |
+
+**手动部署时**：
+
 ```bash
 npm run check          # typecheck + seed 校验 + 89 项断言，全绿再继续
 npm run dev:node       # 手测：中英文、登录、发评论、下载下拉

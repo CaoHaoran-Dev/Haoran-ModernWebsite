@@ -4,10 +4,14 @@
   "version": "1.0.0",
   "description": "Personal website of Haoran Cao — Cloudflare Workers + D1, server-rendered.",
   "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "wrangler dev",
     "dev:node": "node scripts/build-preview.mjs && node scripts/dev-node.mjs",
     "deploy": "wrangler deploy",
+    "deploy:ci": "npm run seed:build && wrangler d1 migrations apply DB --remote && wrangler deploy",
     "db:query": "node scripts/db-query.mjs",
     "user:role": "node scripts/user-role.mjs",
     "seed:build": "node scripts/gen-seed.mjs",
