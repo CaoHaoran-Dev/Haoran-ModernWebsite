@@ -1,0 +1,32 @@
+{
+  "name": "haoran-modern-website",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Personal website of Haoran Cao — Cloudflare Workers + D1, server-rendered.",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "dev:node": "node scripts/build-preview.mjs && node scripts/dev-node.mjs",
+    "deploy": "wrangler deploy",
+    "db:query": "node scripts/db-query.mjs",
+    "user:role": "node scripts/user-role.mjs",
+    "seed:build": "node scripts/gen-seed.mjs",
+    "db:migrate:local": "npm run seed:build && wrangler d1 migrations apply DB --local",
+    "db:migrate:remote": "npm run seed:build && wrangler d1 migrations apply DB --remote",
+    "db:seed:local": "npm run seed:build && wrangler d1 execute DB --local --file=migrations/0002_seed_content.sql",
+    "db:seed:remote": "npm run seed:build && wrangler d1 execute DB --remote --file=migrations/0002_seed_content.sql",
+    "preview:build": "node scripts/build-preview.mjs",
+    "preview": "node scripts/build-preview.mjs && node scripts/preview.mjs",
+    "preview:serve": "node scripts/serve-preview.mjs",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck && npm run seed:build && npm run preview"
+  },
+  "dependencies": {
+    "hono": "^4"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4",
+    "typescript": "^5",
+    "wrangler": "^4"
+  }
+}
