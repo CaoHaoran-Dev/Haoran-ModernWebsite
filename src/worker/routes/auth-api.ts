@@ -31,7 +31,7 @@ import {
   verifyPassword,
 } from '../lib/auth';
 import { isSameOrigin } from '../lib/session';
-import { hashIp, verifyTurnstile } from '../lib/security';
+import { hashIp, turnstileEnabled, verifyTurnstile } from '../lib/security';
 import type { AppEnv } from '../types';
 
 const HOME = '/comments/';
@@ -122,8 +122,9 @@ export async function registerHandler(c: Context<AppEnv>): Promise<Response> {
     return fail(c, 'invalid_input');
   }
 
-  // 人机校验只在配置了密钥时启用（登录用户已经挡住大部分垃圾评论）
-  if (c.env.TURNSTILE_SECRET_KEY) {
+  // 人机校验只在「sitekey + secret 都配好」时启用：
+  // 只配 secret 时页面上没有组件、拿不到 token，校验必然失败，会把注册堵死
+  if (turnstileEnabled(c.env.TURNSTILE_SITE_KEY, c.env.TURNSTILE_SECRET_KEY)) {
     const token = form['cf-turnstile-response'] ?? null;
     const ip = c.req.header('CF-Connecting-IP') ?? null;
     const result = await verifyTurnstile(c.env.TURNSTILE_SECRET_KEY, token, ip);

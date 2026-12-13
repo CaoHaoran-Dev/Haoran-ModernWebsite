@@ -406,6 +406,65 @@ async function main() {
   const afterLogout = await postComment(adaToken2, { path: '/comments/', body: 'x' }, '203.0.113.50');
   check('退出后旧会话发评论 → 401', afterLogout.status === 401, `status=${afterLogout.status}`);
 
+  console.log('\n[Turnstile 配置一致性]');
+  const TEST_SITE_KEY = '1x00000000000000000000AA';
+  const TEST_SECRET = '1x0000000000000000000000000000000AA';
+
+  // 只配 secret、没配 sitekey：页面上没有组件 → 拿不到 token → 必须自动关闭校验，
+  // 否则注册会被永久堵死（这是线上最常见的配置错误）
+  const secretOnlyEnv = { ...env, TURNSTILE_SITE_KEY: '', TURNSTILE_SECRET_KEY: TEST_SECRET };
+  const pageSecretOnly = await (await app.request('/comments/', {}, secretOnlyEnv)).text();
+  check('只配 secret 时不渲染 Turnstile 组件', !pageSecretOnly.includes('cf-turnstile'));
+
+  const regSecretOnly = await app.request(
+    '/auth/register',
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        'CF-Connecting-IP': '198.51.100.60',
+      },
+      body: form({ username: 'nokey', password: 'correct horse' }),
+    },
+    secretOnlyEnv,
+  );
+  check(
+    '只配 secret 时注册不被 captcha 阻断',
+    !!sidOf(regSecretOnly),
+    `location=${regSecretOnly.headers.get('location') ?? 'none'}`,
+  );
+
+  // 两端都配好：组件出现，且 sitekey 被 trim（粘贴时常带空格/换行）
+  const fullEnv = {
+    ...env,
+    TURNSTILE_SITE_KEY: ` ${TEST_SITE_KEY} `,
+    TURNSTILE_SECRET_KEY: TEST_SECRET,
+  };
+  const pageFull = await (await app.request('/comments/', {}, fullEnv)).text();
+  check(
+    'sitekey 规范化后渲染组件',
+    pageFull.includes(`data-sitekey="${TEST_SITE_KEY}"`),
+    'data-sitekey 未按预期 trim',
+  );
+
+  const regNoToken = await app.request(
+    '/auth/register',
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        'CF-Connecting-IP': '198.51.100.61',
+      },
+      body: form({ username: 'notoken', password: 'correct horse' }),
+    },
+    fullEnv,
+  );
+  check(
+    '两端都配置时，无 token 注册被拒',
+    regNoToken.headers.get('location') === '/comments/?auth=captcha',
+    regNoToken.headers.get('location') ?? 'none',
+  );
+
   console.log('\n[健康检查]');
   const health = await app.request('/api/health', {}, env);
   const healthJson = await health.json();

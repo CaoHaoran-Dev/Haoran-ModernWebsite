@@ -353,6 +353,7 @@ curl -s https://caohaoran.dpdns.org/api/health # 看 contentVersion 是否有值
 | 部署成功但页面是旧的 | 内容没 seed：看 `/api/health` 的 `contentVersion` 是否变了 |
 | 域名 522 / 证书没下来 | DNS 还没生效，等 1–5 分钟；确保证书状态是 Active |
 | 预览分支也发到生产 | 检查生产分支设置，确认只有 `main` 是 production |
+| 注册区出现 `Invalid sitekey` | `TURNSTILE_SITE_KEY` 填的不是 **Site Key**（常见：把 Secret Key 粘进去了），或该 widget 的域名列表不含当前域名。留空 = 关闭组件 |
 
 ## 改内容
 

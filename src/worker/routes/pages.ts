@@ -8,6 +8,7 @@ import type { Context } from 'hono';
 import { loadComments } from '../db/comments';
 import { matchesEtag, weakEtag } from '../lib/etag';
 import { resolvePageSlug } from '../lib/i18n';
+import { normalizeSiteKey, turnstileEnabled } from '../lib/security';
 import { getSessionUser } from '../lib/session';
 import type { AppEnv } from '../types';
 import type { RenderContext } from '../views/blocks';
@@ -63,7 +64,11 @@ export async function servePage(c: Context<AppEnv>): Promise<Response> {
 
   if (isComments) {
     const [comments, user] = await Promise.all([loadComments(c.env.DB, path), getSessionUser(c)]);
-    ctx.comments = { ...comments, siteKey: c.env.TURNSTILE_SITE_KEY || null };
+    // 只有 sitekey 和 secret 都配好才渲染组件，避免「组件报错、服务端还要求 token」
+    const siteKey = turnstileEnabled(c.env.TURNSTILE_SITE_KEY, c.env.TURNSTILE_SECRET_KEY)
+      ? normalizeSiteKey(c.env.TURNSTILE_SITE_KEY)
+      : null;
+    ctx.comments = { ...comments, siteKey };
     ctx.user = user;
     ctx.authError = c.req.query('auth') ?? null;
   }
