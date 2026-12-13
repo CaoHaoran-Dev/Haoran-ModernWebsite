@@ -162,53 +162,197 @@ npm run deploy                              # 先拿 *.workers.dev 验证
 
 ### 通过 Git 自动部署（Workers Builds）
 
-Cloudflare 控制台的「Connect to Git」就是 Workers Builds：push 到 GitHub 后由 Cloudflare 跑构建并发布，本地不需要装 wrangler。
+#### 它到底做了什么
 
-**首次仍需手动做三件事**（Git 构建没法替你创建数据库）：
-
-```bash
-npx wrangler d1 create haoran-site     # 把返回的 database_id 填进 wrangler.jsonc
-npm run db:migrate:remote              # 建表 + 灌入内容
-npx wrangler secret put IP_SALT        # 也可以在 Dashboard 的 Variables and Secrets 里设
-npx wrangler secret put ADMIN_TOKEN
-npx wrangler secret put TURNSTILE_SECRET_KEY
-
-git add wrangler.jsonc && git commit -m "chore: 绑定线上 D1" && git push
+```
+你 git push
+   ↓ GitHub 收到提交
+Cloudflare 拉取仓库 → 构建机 npm ci → 执行 Deploy command
+   ↓   （构建机自带 Node、wrangler，并自动注入 CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID，不需要登录）
+wrangler deploy 打包 src/worker/index.ts + public/ → 生成一个新版本 → 全量生效
 ```
 
-然后在 Dashboard：
+要点：
 
-1. **Workers & Pages → Create → Workers → Connect to Git**，授权 GitHub，选仓库和分支 `main`
-2. 构建配置：
-   - **Build command**：`npm ci`
-   - **Deploy command**：`npm run deploy:ci`（先跑迁移再部署）
-   - **Root directory**：留空（仓库根目录）
-   - 环境变量 `NODE_VERSION=22`（可选，防止构建机 Node 太旧）
-3. **Settings → Variables and Secrets** 补齐 secret：`TURNSTILE_SECRET_KEY`、`ADMIN_TOKEN`、`IP_SALT`
-   （`SITE_ORIGIN`、`TURNSTILE_SITE_KEY` 已经在 `wrangler.jsonc` 里，以代码为准，不用在面板重复）
-4. **Save and Deploy**
+- **每次构建 = 一个新版本**。`version_metadata.id` 随之变化，而我们把它编进了 ETag，所以用户不会看到旧页面。
+- 构建机和你的电脑是两套环境：本地 `.dev.vars` 不会传上去，线上密钥要在面板里配（见附录 B）。
+- **它只管代码**。D1 里的数据（内容、账号、评论）不会被 `git push` 改动。
+- 免费/付费都有构建次数与时长配额，个人站远够用。
 
-之后的日常工作：
+#### 开始之前
 
-| 动作 | 结果 |
+| 要准备好的 | 说明 |
 | --- | --- |
-| push 到 `main` | 自动构建并发布 |
-| push 到其他分支 / 开 PR | 可选开启预览 URL（注意别让预览分支发布到生产） |
-| 改页面代码 | 部署后 ETag 含新 `version_metadata`，用户立刻看到新版 |
-| **改内容（seed）** | ❗**不会自动生效**：内容在 D1 里，仍要 `npm run db:seed:remote` |
-| 回滚 | Deployments → 选上一个版本 → Rollback |
+| GitHub 仓库 | 本地仓库目前**没有 remote**，得先建仓并推上去 |
+| Cloudflare 账号 | 已开通 Workers（免费版即可） |
+| 一个 D1 数据库 | 必须**手动创建**，Git 构建不会替你建 |
+| 域名（可选） | 没有的话先用 `*.workers.dev` 验证 |
 
-几个坑：
+#### 第 1 步：本地一次性准备
 
-- `database_id` 还是占位符时构建会失败——这是最常见的首次失败原因
-- `deploy:ci` 里的 `d1 migrations apply --remote` 只执行**新增**的迁移，已应用过的 `0002` 不会重跑，所以内容改动必须单独 seed
-- 如果构建日志报 D1 权限错误，把 Deploy command 换成 `npm run deploy`，迁移在本地手动跑
-- 想让「push 即同步内容」：把 Deploy command 改成
-  `npm run seed:build && npx wrangler d1 execute DB --remote --file=migrations/0002_seed_content.sql && npm run deploy`
-  ——代价是每次 push 都会重建内容表（`0002` 是 DELETE + INSERT）
-- 构建日志：Workers 页面 → 该 Worker → Deployments
+这些事只能用你的账号做，构建机没有权限「创建数据库」：
 
-如果更想在 GitHub 侧控制流水线，用 `cloudflare/wrangler-action` 效果一样，只是 secrets 换成 GitHub 的 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID`。
+1. **建 D1，拿到 ID**
+
+   ```bash
+   npx wrangler d1 create haoran-site
+   ```
+
+   输出里有一行 `database_id = "xxxx-..."`，抄下来。打开 `wrangler.jsonc`，把
+   `"database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID"` 换成真实 ID。
+   **不换的话第一次构建一定失败**，这是最常见的坑。
+
+2. **建表 + 灌内容**（在本地跑，连的是线上库）
+
+   ```bash
+   npm run db:migrate:remote
+   ```
+
+   它做两件事：执行 `migrations/0001_init.sql` 建表，再执行 `migrations/0002_seed_content.sql` 写入内容。
+
+3. **设置三个 secret**
+
+   ```bash
+   npx wrangler secret put IP_SALT
+   npx wrangler secret put ADMIN_TOKEN
+   npx wrangler secret put TURNSTILE_SECRET_KEY
+   ```
+
+   `wrangler secret put` 会要求你输入值。随便给个长随机串也行（`IP_SALT` 只要稳定）；
+   `TURNSTILE_SECRET_KEY` 没有 Turnstile 账号的话可以先留空字符串，功能会自动跳过。
+
+4. **把改动推上去**
+
+   ```bash
+   git add wrangler.jsonc && git commit -m "chore: 绑定线上 D1" && git push -u origin main
+   ```
+
+#### 第 2 步：在 Dashboard 连接仓库
+
+1. 打开 **Workers & Pages → Create → Workers → Connect to Git**（不同时期文案可能是「Import a repository」）
+2. 授权 GitHub，选择这个仓库，生产分支选 `main`
+3. 构建配置里只填两项，其余留空：
+
+   | 字段 | 值 |
+   | --- | --- |
+   | Build command | `npm ci` |
+   | Deploy command | `npm run deploy:ci` |
+
+   （`deploy:ci` = `seed:build` → `d1 migrations apply --remote` → `wrangler deploy`，
+   这样以后加了新迁移会自动执行。全部可选项见附录 A。）
+4. 点 **Save and Deploy**
+
+#### 第 3 步：第一次构建
+
+点完之后会立刻触发一次构建。日志里应该依次出现：
+
+```
+Cloning repository...
+Installing dependencies (npm ci)
+npm run deploy:ci
+  → ✓ migrations/0002_seed_content.sql
+  → Applying migration 0001_init.sql / 0002_seed_content.sql
+  → Total Upload: ...
+  → Deployed haoran-website
+```
+
+成功标志：**Deployments** 里出现新版本，并且页面上给了一个 `https://haoran-website.<子域>.workers.dev` 地址，打开能看到首页。
+
+这一步失败，先看附录 E 的对照表。
+
+#### 第 4 步：绑定域名（可选）
+
+在 `wrangler.jsonc` 末尾把注释掉的那行打开：
+
+```jsonc
+"routes": [{ "pattern": "caohaoran.dpdns.org", "custom_domain": true }]
+```
+
+commit + push，构建完成后 Cloudflare 会自动建 DNS 记录和证书。验证：
+
+```bash
+curl -I https://caohaoran.dpdns.org/          # 200 + text/html
+curl -s https://caohaoran.dpdns.org/api/health # 看 contentVersion 是否有值
+```
+
+> 记得把 `wrangler.jsonc` 里的 `SITE_ORIGIN` 改成最终域名，否则 canonical、sitemap、CSRF 判断都会错。
+
+#### 第 5 步：日常迭代
+
+| 你改了什么 | 要做的事 | 生效时间 |
+| --- | --- | --- |
+| 页面 / 样式 / 前端脚本 / 图片 | `git push` | 构建完成（1–2 分钟） |
+| 文案 / 项目 / 导航（`seed/`） | `git push` **之后**跑 `npm run db:seed:remote` | 下一个请求（`content_version` 变了） |
+| 数据库结构（新增 migration 文件） | `git push`（`deploy:ci` 会先 apply） | 构建完成 |
+| 账号提权 / 封禁 | 面板查库或 `wrangler d1 execute --remote` | 立即 |
+
+**为什么内容不跟着 push 走**：内容在 D1 里，不在仓库里。仓库里只有「生成内容的脚本」。
+如果你希望 push 就同步内容，把 Deploy command 换成附录 A 里的「含 seed」版本。
+
+#### 第 6 步：回滚
+
+1. **代码**：Workers 页面 → Deployments → 找到上一个正常版本 → **Rollback**（或本地 `npx wrangler rollback`）
+2. **内容**：`git checkout <旧提交> -- seed/ && npm run db:seed:remote`
+3. **数据**：用 `wrangler d1 export` 的备份恢复（见 MAINTENANCE.md）
+
+> 注意：回滚代码**不会**回滚表结构。迁移是单向的，改表前先备份。
+
+---
+
+#### 附录 A：构建配置
+
+| 字段 | 推荐值 | 说明 |
+| --- | --- | --- |
+| Build command | `npm ci` | 必须跑，否则 Deploy 时没有依赖 |
+| Deploy command | `npm run deploy:ci` | 迁移 + 部署 |
+| Deploy command（更省事，含内容） | `npm run seed:build && npx wrangler d1 execute DB --remote --file=migrations/0002_seed_content.sql && npm run deploy` | 每次 push 重建内容表 |
+| Deploy command（最小） | `npm run deploy` | 迁移在本地手动跑 |
+| Root directory | 留空 | 仓库根目录 |
+| 生产分支 | `main` | 其他分支会生成预览 URL |
+| 环境变量 | `NODE_VERSION=22` | 防止构建机 Node 太旧 |
+
+#### 附录 B：变量与 secret 放哪
+
+| 名称 | 放哪 | 说明 |
+| --- | --- | --- |
+| `SITE_ORIGIN` | `wrangler.jsonc` 的 `vars` | 随代码走；改域名时一起改 |
+| `TURNSTILE_SITE_KEY` | `wrangler.jsonc` 的 `vars` | 留空 = 关闭注册人机校验 |
+| `TURNSTILE_SECRET_KEY` | Dashboard secret | 或 `wrangler secret put` |
+| `ADMIN_TOKEN` | Dashboard secret | break-glass 删帖 |
+| `IP_SALT` | Dashboard secret | IP 哈希盐 |
+
+原则：**不是密钥的放仓库，是密钥的放面板**。`wrangler.jsonc` 的 `vars` 会随部署覆盖同名面板变量，别两边都设。
+
+#### 附录 C：`wrangler.jsonc` 与部署相关的字段
+
+| 字段 | 当前值 | 作用 |
+| --- | --- | --- |
+| `name` | `haoran-website` | Worker 名字，决定 `*.workers.dev` 子域 |
+| `main` | `src/worker/index.ts` | 入口，wrangler 用它打包 |
+| `compatibility_date` | `2026-11-01` | Workers 运行时行为版本 |
+| `assets` | `public/` | 静态资源目录，平台直接托管 |
+| `d1_databases` | `DB` → `haoran-site` | 绑定名要和代码里的 `c.env.DB` 一致 |
+| `version_metadata` | `CF_VERSION_METADATA` | 部署版本，参与 ETag |
+| `routes` | 注释状态 | 打开后绑自定义域名 |
+
+#### 附录 D：可选 · 用 GitHub Actions 代替
+
+如果你更想在 GitHub 侧控制流水线，`.github/workflows/deploy.yml` 用
+`cloudflare/wrangler-action@v3`，`command: deploy`，仓库 secrets 配
+`CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`。
+效果一样，只是构建日志在 GitHub 里，且要自己维护 Action 版本。
+
+#### 附录 E：排错
+
+| 现象 | 原因 / 处理 |
+| --- | --- |
+| 构建失败，日志提到 `database_id` / binding 无效 | `wrangler.jsonc` 还是占位符，换成真实 ID 再 push |
+| `wrangler: command not found` | Build command 没跑 `npm ci` |
+| 迁移报权限不足 | Deploy command 改 `npm run deploy`，迁移本地手动跑 |
+| Node 语法/版本报错 | 加环境变量 `NODE_VERSION=22` |
+| 部署成功但页面是旧的 | 内容没 seed：看 `/api/health` 的 `contentVersion` 是否变了 |
+| 域名 522 / 证书没下来 | DNS 还没生效，等 1–5 分钟；确保证书状态是 Active |
+| 预览分支也发到生产 | 检查生产分支设置，确认只有 `main` 是 production |
 
 ## 改内容
 
